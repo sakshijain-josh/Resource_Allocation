@@ -1,0 +1,221 @@
+// =====================================================
+// Smart Resource Allocator - DBML Schema V3 (Final)
+// Table Inheritance Pattern for Resource Attributes
+// =====================================================
+
+// =====================================================
+// ENUMS
+// =====================================================
+
+Enum user_role {
+  admin
+  employee
+}
+
+Enum booking_status {
+  pending
+  approved
+  rejected
+  cancelled
+  completed
+  auto_released
+}
+
+// =====================================================
+// USERS & AUTH
+// =====================================================
+
+Table users {
+  id int [pk, increment]
+  email varchar(255) [not null, unique]
+  password_hash varchar(255) [not null]
+  full_name varchar(255) [not null]
+
+  role user_role [not null, default: 'employee']
+  is_active boolean [default: true]
+
+  created_at timestamp [default: `CURRENT_TIMESTAMP`]
+  updated_at timestamp [default: `CURRENT_TIMESTAMP`]
+
+  Indexes {
+    email [name: "idx_users_email"]
+    role [name: "idx_users_role"]
+    is_active [name: "idx_users_active"]
+  }
+}
+
+Table blacklisted_tokens {
+  id int [pk, increment]
+  jti varchar(100) [not null, unique]
+  user_id int [not null, ref: > users.id]
+  expires_at timestamp [not null]
+  reason text
+  created_at timestamp [default: `CURRENT_TIMESTAMP`]
+
+  Indexes {
+    jti [name: "idx_blacklisted_tokens_jti"]
+    expires_at [name: "idx_blacklisted_tokens_expires"]
+  }
+}
+
+// =====================================================
+// RESOURCES (Base Table - No category-specific fields)
+// =====================================================
+
+Table resources {
+  id int [pk, increment]
+
+  category varchar(50) [not null, note: "CHECK: laptop, phone, meeting_room, turf"]
+  name varchar(255) [not null]
+  description text
+
+  is_available boolean [default: true]
+
+  stock_count int [not null, default: 1]
+  available_count int [not null, default: 1, note: "CHECK: available_count <= stock_count"]
+
+  created_by int [ref: > users.id]
+  created_at timestamp [default: `CURRENT_TIMESTAMP`]
+  updated_at timestamp [default: `CURRENT_TIMESTAMP`]
+
+  Note: '''
+    Base table for all resources.
+    Category-specific details in separate tables:
+    - meeting_room → meeting_room_details
+    - laptop/phone → device_details
+    - turf → no additional details
+  '''
+
+  Indexes {
+    category [name: "idx_resources_category"]
+    name [name: "idx_resources_name"]
+    is_available [name: "idx_resources_availability"]
+    available_count [name: "idx_resources_available_count"]
+  }
+}
+
+// =====================================================
+// RESOURCE DETAILS (Category-specific tables)
+// =====================================================
+
+Table meeting_room_details {
+  id int [pk, increment]
+  resource_id int [not null, unique, ref: - resources.id, note: "1:1 relationship"]
+  
+  capacity int [not null, note: "e.g., 4, 8"]
+  
+  created_at timestamp [default: `CURRENT_TIMESTAMP`]
+  
+  Note: "Details specific to meeting rooms. Only for resources where category='meeting_room'"
+  
+  Indexes {
+    resource_id [name: "idx_meeting_room_details_resource_id"]
+    capacity [name: "idx_meeting_room_details_capacity"]
+  }
+}
+
+Table device_details {
+  id int [pk, increment]
+  resource_id int [not null, unique, ref: - resources.id, note: "1:1 relationship"]
+  
+  os varchar(100) [not null, note: "e.g., Windows 11, iOS 15, Android 12"]
+  ram varchar(50) [not null, note: "e.g., 16GB, 8GB, 4GB"]
+  storage varchar(50) [not null, note: "e.g., 512GB SSD, 128GB"]
+  
+  created_at timestamp [default: `CURRENT_TIMESTAMP`]
+  
+  Note: "Details for laptops and phones. Only for resources where category IN ('laptop', 'phone')"
+  
+  Indexes {
+    resource_id [name: "idx_device_details_resource_id"]
+    (os, ram) [name: "idx_device_details_specs"]
+  }
+}
+
+// =====================================================
+// BOOKINGS
+// =====================================================
+
+Table bookings {
+  id int [pk, increment]
+
+  resource_id int [not null, ref: > resources.id]
+  user_id int [not null, ref: > users.id]
+
+  booking_date date [not null]
+  start_time time [not null]
+  end_time time [not null]
+
+  purpose text
+
+  status booking_status [not null, default: 'pending']
+  quantity int [not null, default: 1]
+
+  approved_by int [ref: > users.id]
+  approved_at timestamp
+
+  admin_notes text
+  rejection_reason text
+
+  check_in_at timestamp
+  released_at timestamp
+
+  // Email reminder tracking
+  reminder_sent boolean [not null, default: false]
+  reminder_sent_at timestamp
+
+  created_at timestamp [default: `CURRENT_TIMESTAMP`]
+  updated_at timestamp [default: `CURRENT_TIMESTAMP`]
+
+  Indexes {
+    resource_id [name: "idx_bookings_resource"]
+    user_id [name: "idx_bookings_user"]
+    status [name: "idx_bookings_status"]
+    booking_date [name: "idx_bookings_date"]
+
+    (booking_date, start_time, end_time) [name: "idx_bookings_date_time"]
+    (resource_id, booking_date) [name: "idx_bookings_resource_date"]
+    (status, reminder_sent) [name: "idx_bookings_reminder_status_sent"]
+
+    (resource_id, booking_date, start_time, end_time) [name: "idx_bookings_approved_slots"]
+  }
+}
+
+// =====================================================
+// AUDIT LOGS
+// =====================================================
+
+Table audit_logs {
+  id int [pk, increment]
+
+  actor_id int [ref: > users.id]
+  action varchar(100) [not null]
+
+  entity_type varchar(50) [not null]
+  entity_id int [not null]
+
+  old_values jsonb
+  new_values jsonb
+  meta jsonb
+
+  created_at timestamp [default: `CURRENT_TIMESTAMP`]
+
+  Indexes {
+    (entity_type, entity_id) [name: "idx_audit_logs_entity"]
+    created_at [name: "idx_audit_logs_created_at"]
+    actor_id [name: "idx_audit_logs_actor"]
+  }
+}
+
+// =====================================================
+// RELATIONSHIPS SUMMARY
+// =====================================================
+
+// Resources → Meeting Room Details (1:1 optional)
+// Resources → Device Details (1:1 optional)
+// Resources → Bookings (1:many)
+
+// Business Rule Enforcement:
+// - If resources.category = 'meeting_room' → MUST have row in meeting_room_details
+// - If resources.category IN ('laptop', 'phone') → MUST have row in device_details
+// - If resources.category = 'turf' → NO detail rows
